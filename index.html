@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>慣性力・運動シミュレーター (バルーンファイト風)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #111827; color: #f3f4f6; font-family: sans-serif; }
+        canvas { display: block; touch-action: none; }
+        /* スライダーのカスタムスタイル */
+        input[type=range] {
+            accent-color: #3b82f6;
+        }
+        .btn-control {
+            user-select: none;
+            -webkit-user-select: none;
+        }
+    </style>
+</head>
+<body class="flex flex-col md:flex-row h-screen">
+
+    <!-- ゲーム画面エリア -->
+    <div class="flex-1 relative border-b md:border-b-0 md:border-r border-gray-700 bg-gray-900" id="canvas-container">
+        <canvas id="gameCanvas"></canvas>
+        
+        <!-- オンスクリーンコントローラー（スマホ・タブレット用） -->
+        <div class="absolute bottom-4 left-4 flex gap-2">
+            <button id="btn-left" class="btn-control bg-gray-700 hover:bg-gray-600 active:bg-blue-600 text-white w-16 h-16 rounded-full flex items-center justify-center text-2xl font-bold shadow-lg opacity-80">←</button>
+            <button id="btn-right" class="btn-control bg-gray-700 hover:bg-gray-600 active:bg-blue-600 text-white w-16 h-16 rounded-full flex items-center justify-center text-2xl font-bold shadow-lg opacity-80">→</button>
+        </div>
+        <div class="absolute bottom-4 right-4">
+            <button id="btn-flap" class="btn-control bg-blue-600 hover:bg-blue-500 active:bg-blue-400 text-white w-20 h-20 rounded-full flex items-center justify-center text-xl font-bold shadow-lg opacity-90">上昇<br>(Flap)</button>
+        </div>
+
+        <div class="absolute top-4 left-4 bg-gray-800 bg-opacity-75 p-3 rounded-lg pointer-events-none">
+            <p class="text-sm text-gray-300 mb-1">操作: [←][→]で左右推力 / [↑]または[Space]で上昇</p>
+            <div class="flex items-center gap-4 text-xs font-mono">
+                <div>
+                    <span class="text-green-400 font-bold">速度 (v)</span><br>
+                    X: <span id="val-vx">0.00</span><br>
+                    Y: <span id="val-vy">0.00</span>
+                </div>
+                <div>
+                    <span class="text-red-400 font-bold">加速度 (a)</span><br>
+                    X: <span id="val-ax">0.00</span><br>
+                    Y: <span id="val-ay">0.00</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- コントロールパネル -->
+    <div class="w-full md:w-80 bg-gray-800 p-5 flex flex-col gap-6 overflow-y-auto">
+        <div>
+            <h1 class="text-xl font-bold text-blue-400 mb-2">🎈 物理シミュレーター</h1>
+            <p class="text-xs text-gray-400">慣性の法則と運動方程式(ma=F)を体感しよう。力をやめてもすぐには止まりません。</p>
+        </div>
+
+        <!-- パラメータ調整 -->
+        <div class="space-y-4 bg-gray-900 p-4 rounded-lg">
+            <h2 class="text-sm font-semibold border-b border-gray-700 pb-1">環境パラメータ</h2>
+            
+            <div>
+                <label class="flex justify-between text-xs mb-1">
+                    <span>重力 (Gravity)</span>
+                    <span id="label-gravity">0.2</span>
+                </label>
+                <input type="range" id="slider-gravity" min="0" max="1" step="0.05" value="0.2" class="w-full">
+            </div>
+
+            <div>
+                <label class="flex justify-between text-xs mb-1">
+                    <span>空気抵抗 (Drag)</span>
+                    <span id="label-drag">0.02</span>
+                </label>
+                <input type="range" id="slider-drag" min="0" max="0.1" step="0.005" value="0.02" class="w-full">
+                <p class="text-[10px] text-gray-500 mt-1">※大きくすると慣性が弱まりすぐ止まります</p>
+            </div>
+            
+            <div>
+                <label class="flex justify-between text-xs mb-1">
+                    <span>推力パワー (Thrust)</span>
+                    <span id="label-thrust">0.5</span>
+                </label>
+                <input type="range" id="slider-thrust" min="0.1" max="2" step="0.1" value="0.5" class="w-full">
+            </div>
+        </div>
+
+        <!-- 表示設定 -->
+        <div class="space-y-3 bg-gray-900 p-4 rounded-lg">
+            <h2 class="text-sm font-semibold border-b border-gray-700 pb-1">表示設定</h2>
+            
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" id="check-velocity" checked class="w-4 h-4 accent-green-500">
+                <span class="text-green-400">速度ベクトルを表示 (緑)</span>
+            </label>
+            
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" id="check-acceleration" checked class="w-4 h-4 accent-red-500">
+                <span class="text-red-400">加速度/力ベクトルを表示 (赤)</span>
+            </label>
+
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" id="check-trail" checked class="w-4 h-4 accent-yellow-500">
+                <span class="text-yellow-400">軌跡を表示</span>
+            </label>
+        </div>
+
+        <button id="btn-reset" class="mt-auto w-full py-3 bg-gray-700 hover:bg-gray-600 rounded text-sm font-bold transition-colors">
+            位置と速度をリセット
+        </button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('canvas-container');
+
+        // UI Elements
+        const valVx = document.getElementById('val-vx');
+        const valVy = document.getElementById('val-vy');
+        const valAx = document.getElementById('val-ax');
+        const valAy = document.getElementById('val-ay');
+        
+        const sliderGravity = document.getElementById('slider-gravity');
+        const sliderDrag = document.getElementById('slider-drag');
+        const sliderThrust = document.getElementById('slider-thrust');
+        
+        const checkVel = document.getElementById('check-velocity');
+        const checkAcc = document.getElementById('check-acceleration');
+        const checkTrail = document.getElementById('check-trail');
+
+        // Resize Canvas
+        function resize() {
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Physics variables
+        let physics = {
+            gravity: 0.2,
+            drag: 0.02,
+            thrustPower: 0.5
+        };
+
+        // Player object
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height / 2,
+            vx: 0,
+            vy: 0,
+            ax: 0,
+            ay: 0,
+            radius: 20,
+            mass: 1
+        };
+
+        let trail = [];
+
+        // Input state
+        const keys = {
+            ArrowUp: false,
+            ArrowDown: false,
+            ArrowLeft: false,
+            ArrowRight: false,
+            Space: false
+        };
+
+        // Keyboard events
+        window.addEventListener('keydown', (e) => {
+            if(e.code === 'Space') keys.Space = true;
+            if(keys.hasOwnProperty(e.code)) keys[e.code] = true;
+        });
+        window.addEventListener('keyup', (e) => {
+            if(e.code === 'Space') keys.Space = false;
+            if(keys.hasOwnProperty(e.code)) keys[e.code] = false;
+        });
+
+        // Touch/Mouse events for on-screen buttons
+        const setupButton = (id, key) => {
+            const btn = document.getElementById(id);
+            const press = (e) => { e.preventDefault(); keys[key] = true; };
+            const release = (e) => { e.preventDefault(); keys[key] = false; };
+            btn.addEventListener('mousedown', press);
+            btn.addEventListener('touchstart', press);
+            btn.addEventListener('mouseup', release);
+            btn.addEventListener('mouseleave', release);
+            btn.addEventListener('touchend', release);
+        };
+        setupButton('btn-left', 'ArrowLeft');
+        setupButton('btn-right', 'ArrowRight');
+        setupButton('btn-flap', 'ArrowUp');
+
+        // UI Event Listeners
+        sliderGravity.addEventListener('input', (e) => {
+            physics.gravity = parseFloat(e.target.value);
+            document.getElementById('label-gravity').innerText = physics.gravity.toFixed(2);
+        });
+        sliderDrag.addEventListener('input', (e) => {
+            physics.drag = parseFloat(e.target.value);
+            document.getElementById('label-drag').innerText = physics.drag.toFixed(3);
+        });
+        sliderThrust.addEventListener('input', (e) => {
+            physics.thrustPower = parseFloat(e.target.value);
+            document.getElementById('label-thrust').innerText = physics.thrustPower.toFixed(1);
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', () => {
+            player.x = canvas.width / 2;
+            player.y = canvas.height / 2;
+            player.vx = 0;
+            player.vy = 0;
+            trail = [];
+        });
+
+        // Helper: Draw Arrow
+        function drawArrow(ctx, fromX, fromY, toX, toY, color) {
+            const headlen = 10; // length of head in pixels
+            const dx = toX - fromX;
+            const dy = toY - fromY;
+            const angle = Math.atan2(dy, dx);
+            
+            if(Math.abs(dx) < 0.1 && Math.abs(dy) < 0.1) return; // Too short to draw
+
+            ctx.beginPath();
+            ctx.moveTo(fromX, fromY);
+            ctx.lineTo(toX, toY);
+            ctx.lineTo(toX - headlen * Math.cos(angle - Math.PI / 6), toY - headlen * Math.sin(angle - Math.PI / 6));
+            ctx.moveTo(toX, toY);
+            ctx.lineTo(toX - headlen * Math.cos(angle + Math.PI / 6), toY - headlen * Math.sin(angle + Math.PI / 6));
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+            ctx.stroke();
+        }
+
+        // Game Loop
+        function update() {
+            // 1. Calculate Forces / Acceleration
+            // a = F/m (assuming m=1)
+            player.ax = 0;
+            player.ay = physics.gravity; // Gravity pulling down
+
+            // Input Thrust
+            if (keys.ArrowLeft) player.ax -= physics.thrustPower;
+            if (keys.ArrowRight) player.ax += physics.thrustPower;
+            if (keys.ArrowUp || keys.Space) player.ay -= physics.thrustPower * 1.5; // Flap is slightly stronger
+
+            // Air Resistance (Drag) = -k * v
+            player.ax -= physics.drag * player.vx;
+            player.ay -= physics.drag * player.vy;
+
+            // 2. Update Velocity (v = v0 + a * dt)
+            player.vx += player.ax;
+            player.vy += player.ay;
+
+            // 3. Update Position (x = x0 + v * dt)
+            player.x += player.vx;
+            player.y += player.vy;
+
+            // 4. Collisions (Screen Boundaries)
+            const bounce = 0.5; // Energy loss on bounce
+            if (player.x < player.radius) {
+                player.x = player.radius;
+                player.vx = Math.abs(player.vx) * bounce;
+            } else if (player.x > canvas.width - player.radius) {
+                player.x = canvas.width - player.radius;
+                player.vx = -Math.abs(player.vx) * bounce;
+            }
+
+            if (player.y < player.radius) {
+                player.y = player.radius;
+                player.vy = Math.abs(player.vy) * bounce;
+            } else if (player.y > canvas.height - player.radius) {
+                player.y = canvas.height - player.radius;
+                player.vy = -Math.abs(player.vy) * bounce;
+                
+                // Friction on the ground
+                player.vx *= 0.9;
+            }
+
+            // 5. Update Trail
+            if (checkTrail.checked) {
+                if (Math.abs(player.vx) > 0.5 || Math.abs(player.vy) > 0.5) {
+                    // Only add trail if moving significantly
+                    if(trail.length === 0 || Math.hypot(trail[trail.length-1].x - player.x, trail[trail.length-1].y - player.y) > 10) {
+                        trail.push({ x: player.x, y: player.y, age: 0 });
+                    }
+                }
+            } else {
+                trail = [];
+            }
+
+            // Update UI
+            valVx.innerText = player.vx.toFixed(2);
+            valVy.innerText = (-player.vy).toFixed(2); // Invert Y for standard Cartesian display (up is positive)
+            valAx.innerText = player.ax.toFixed(2);
+            valAy.innerText = (-player.ay).toFixed(2);
+        }
+
+        function draw() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Trail
+            if (checkTrail.checked) {
+                ctx.fillStyle = 'rgba(253, 224, 71, 0.5)'; // yellow-400
+                for (let i = 0; i < trail.length; i++) {
+                    const t = trail[i];
+                    t.age++;
+                    const opacity = Math.max(0, 1 - t.age / 100);
+                    ctx.globalAlpha = opacity;
+                    ctx.beginPath();
+                    ctx.arc(t.x, t.y, 3, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.globalAlpha = 1.0;
+                // Remove old trail particles
+                trail = trail.filter(t => t.age < 100);
+            }
+
+            // Draw Player (Balloon)
+            ctx.font = '40px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('🎈', player.x, player.y);
+
+            // Vector Scaling for visibility
+            const velScale = 5;
+            const accScale = 50;
+
+            // Draw Velocity Vector (Green)
+            if (checkVel.checked) {
+                drawArrow(
+                    ctx, 
+                    player.x, player.y, 
+                    player.x + player.vx * velScale, player.y + player.vy * velScale, 
+                    '#4ade80' // green-400
+                );
+            }
+
+            // Draw Acceleration/Force Vector (Red)
+            if (checkAcc.checked) {
+                drawArrow(
+                    ctx, 
+                    player.x, player.y, 
+                    player.x + player.ax * accScale, player.y + player.ay * accScale, 
+                    '#f87171' // red-400
+                );
+            }
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        // Initialize Center Position and Start
+        player.x = canvas.width / 2 || window.innerWidth / 2;
+        player.y = canvas.height / 2 || window.innerHeight / 2;
+        loop();
+
+    </script>
+</body>
+</html>
